@@ -1,6 +1,13 @@
 #!/bin/bash
 # Add CPS/CEC control to an existing Raspberry Pi OS installation.
 set -euo pipefail
+activate=false
+if [[ ${1:-} == --activate ]]; then
+    activate=true
+elif [[ $# -ne 0 ]]; then
+    echo "Usage: sudo bash scripts/install-buttons.sh [--activate]" >&2
+    exit 1
+fi
 if [[ $EUID -ne 0 ]]; then
     echo "Run: sudo bash scripts/install-buttons.sh" >&2
     exit 1
@@ -14,8 +21,10 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || {
     exit 1
 }
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-apt-get update
-apt-get install -y --no-install-recommends python3-gpiozero python3-lgpio v4l-utils sudo
+if ! python3 -c 'import gpiozero, lgpio' || ! command -v cec-ctl >/dev/null || ! command -v sudo >/dev/null; then
+    apt-get update
+    apt-get install -y --no-install-recommends python3-gpiozero python3-lgpio v4l-utils sudo
+fi
 if ! id reinraum >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash reinraum
 fi
@@ -35,6 +44,15 @@ install -m 644 "$project/deploy/reinraum-button.service" /etc/systemd/system/
 install -m 440 "$project/deploy/sudoers" /etc/sudoers.d/reinraum
 visudo -cf /etc/sudoers.d/reinraum
 systemctl daemon-reload
+if $activate; then
+    # Explicit opt-in for a CPS whose wiring has already been checked.
+    sed -i '/^\[buttons\]/,/^\[/s/^enabled = false/enabled = true/' /etc/reinraum/button.toml
+    sed -i '/^\[led\]/,/^\[/s/^enabled = false/enabled = true/' /etc/reinraum/button.toml
+    systemctl enable reinraum-button.service
+    systemctl restart reinraum-button.service
+    echo "CPS/CEC service enabled and started. No reboot was requested."
+    exit 0
+fi
 echo "Button service installed, but not started. Existing desktop and login are unchanged."
 echo "Verify CPS wiring, then enable [buttons] and [led] in /etc/reinraum/button.toml."
 echo "Start with: sudo systemctl enable --now reinraum-button.service"

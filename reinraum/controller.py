@@ -151,12 +151,31 @@ def ring_color(sleeping, held, rebooting=False):
     return "green" if sleeping else "blue"
 
 
-def gpio_chip(sys_root=Path("/sys/bus/gpio/devices")):
+def gpio_chip(sys_root=Path("/sys/bus/gpio/devices"), dev_root=Path("/dev"), chip_api=None):
     # Pi 5 kernels have numbered RP1 as both gpiochip4 and gpiochip0.
     # Inspect the controller label rather than relying on a gpiozero version's default.
     for label in sorted(sys_root.glob("gpiochip*/label")):
         if label.read_text().strip() in {"pinctrl-rp1", "pinctrl-bcm2835"}:
             return int(label.parent.name.removeprefix("gpiochip"))
+    # Current Pi OS kernels may expose the GPIO character devices without sysfs labels.
+    devices = sorted(dev_root.glob("gpiochip*"))
+    if devices:
+        if chip_api is None:
+            import lgpio as chip_api
+        for device in devices:
+            number = device.name.removeprefix("gpiochip")
+            if not number.isdigit():
+                continue
+            handle = None
+            try:
+                handle = chip_api.gpiochip_open(int(number))
+                if chip_api.gpio_get_chip_info(handle)[-1] in {"pinctrl-rp1", "pinctrl-bcm2835"}:
+                    return int(number)
+            except (OSError, chip_api.error):
+                continue
+            finally:
+                if handle is not None:
+                    chip_api.gpiochip_close(handle)
     raise OSError("Supported GPIO controller not found; expected Pi 3B (BCM2835) or Pi 5 (RP1)")
 
 

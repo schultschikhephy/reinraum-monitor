@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from reinraum.common import load_config
 from reinraum.controller import Hardware, PowerGesture, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
@@ -95,7 +95,7 @@ class GestureTests(unittest.TestCase):
                 (chip / "label").unlink()
                 chip.rmdir()
             with self.assertRaises(OSError):
-                gpio_chip(root)
+                gpio_chip(root, root / "absent-devices")
 
     def test_pi3b_gpiochip_detected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -104,6 +104,17 @@ class GestureTests(unittest.TestCase):
             chip.mkdir()
             (chip / "label").write_text("pinctrl-bcm2835\n")
             self.assertEqual(gpio_chip(root), 0)
+
+    def test_gpio_device_labels_used_when_kernel_has_no_sysfs_gpio(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "gpiochip0").touch()
+            api = Mock()
+            api.error = RuntimeError
+            api.gpiochip_open.return_value = 42
+            api.gpio_get_chip_info.return_value = [0, 54, "gpiochip0", "pinctrl-bcm2835"]
+            self.assertEqual(gpio_chip(root / "absent", root, api), 0)
+            api.gpiochip_close.assert_called_once_with(42)
 
 
 class MediaTests(unittest.TestCase):

@@ -60,6 +60,8 @@ journalctl -u reinraum-button.service -f
 
 This mode claims only GPIO17 and the three ring-control GPIOs. It configures CEC and queries the monitor at startup without sending wake or standby. Its initial standby timer is disabled, so the monitor's existing sleep policy remains in effect; short press wakes it and a continuous 7-second hold requests reboot. The separate navigation pins and mpv are unused. Test a short press first, then a 6-second hold/release, and finally a 7-second hold when a restart is acceptable. Stop the service with `sudo systemctl disable --now reinraum-button.service`.
 
+If the CPS wiring is already verified, `sudo bash scripts/install-buttons.sh --activate` performs the setup, enables the button and ring in the configuration, and starts the boot service in one step. It does not reboot the Pi. Already installed GPIO and CEC dependencies are reused.
+
 For a complete slideshow appliance on a fresh Lite installation:
 
 1. Flash Raspberry Pi OS Lite 64-bit Trixie to the SD card. In Raspberry Pi Imager, create an administrator account, configure networking and enable SSH. Keep that account separate from the dedicated `reinraum` playback account created below.
