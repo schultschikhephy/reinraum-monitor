@@ -33,8 +33,10 @@ for group in video gpio; do
         usermod -aG "$group" reinraum
     fi
 done
-install -d -m 755 /opt/reinraum /etc/reinraum
-cp -R "$project/reinraum" /opt/reinraum/
+install -d -m 755 /opt/reinraum /opt/reinraum/reinraum /etc/reinraum
+# Uploads can arrive with mode 0700/0600. The service account needs read access.
+install -m 644 "$project"/reinraum/*.py /opt/reinraum/reinraum/
+runuser -u reinraum -- /usr/bin/python3 -c "import sys; sys.path.insert(0, '/opt/reinraum'); import reinraum.controller"
 if [[ ! -e /etc/reinraum/button.toml ]]; then
     install -o root -g reinraum -m 640 "$project/config.example.toml" /etc/reinraum/button.toml
     # Preserve the monitor's existing standby policy during initial button setup.

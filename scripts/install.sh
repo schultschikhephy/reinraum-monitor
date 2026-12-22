@@ -27,10 +27,11 @@ for group in video render audio input gpio; do
         usermod -aG "$group" reinraum
     fi
 done
-install -d -m 755 /opt/reinraum /etc/reinraum
+install -d -m 755 /opt/reinraum /opt/reinraum/reinraum /etc/reinraum
 install -d -o reinraum -g reinraum -m 755 /var/lib/reinraum \
     /var/lib/reinraum/fallback /var/lib/reinraum/cache
-cp -R "$project/reinraum" /opt/reinraum/
+install -m 644 "$project"/reinraum/*.py /opt/reinraum/reinraum/
+runuser -u reinraum -- /usr/bin/python3 -c "import sys; sys.path.insert(0, '/opt/reinraum'); import reinraum.controller"
 install -m 755 "$project/scripts/xsession.sh" /opt/reinraum/xsession.sh
 # Preserve existing settings and local media on subsequent installs.
 if [[ ! -e /etc/reinraum/config.toml ]]; then
