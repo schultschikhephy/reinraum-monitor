@@ -131,28 +131,43 @@ class Television:
 class Ring:
     def __init__(self, cfg):
         self.pins = []
+        self.active = set()
         if cfg["enabled"]:
             from gpiozero import Device
             # CPS LED control: sink LOW for ON; high impedance for OFF.
             for name in ("red", "green", "blue"):
                 pin = Device.pin_factory.pin(cfg[name])
-                pin.function = "input"
-                pin.pull = "floating"
+                if pin.function != "input":
+                    pin.function = "input"
+                if pin.pull != "floating":
+                    pin.pull = "floating"
                 self.pins.append(pin)
 
     def show(self, color):
+        wanted = {"green": {1}, "blue": {2}, "red": {0}, "yellow": {0, 1}}.get(color, set())
         for i, pin in enumerate(self.pins):
-            if i in {"green": {1}, "blue": {2}, "red": {0}, "yellow": {0, 1}}.get(color, set()):
+            if (i in wanted) == (i in self.active):
+                continue
+            if i in wanted:
                 # Set output latch low before enabling output to avoid driving HIGH.
                 pin.output_with_state(0)
+                self.active.add(i)
             else:
                 pin.function = "input"
-                pin.pull = "floating"
+                self.active.discard(i)
+                if pin.pull != "floating":
+                    pin.pull = "floating"
 
     def close(self):
-        self.show("off")
+        try:
+            self.show("off")
+        except Exception:
+            LOG.exception("Could not turn off CPS ring during cleanup")
         for pin in self.pins:
-            pin.close()
+            try:
+                pin.close()
+            except Exception:
+                LOG.exception("Could not release CPS ring GPIO during cleanup")
 
 
 def ring_color(sleeping, held, rebooting=False):
@@ -202,6 +217,8 @@ class Hardware:
         self.rebooting = False
         self.buttons = []
         self.ring = None
+        self.led_retry_at = 0
+        self.failure = None
         self.gesture = PowerGesture(cfg["buttons"]["restart_hold_seconds"])
         if cfg["buttons"]["enabled"] or cfg["led"]["enabled"]:
             from gpiozero import Button, Device
@@ -233,8 +250,7 @@ class Hardware:
             self.events.put(("power_short", time.monotonic()))
         elif action == "restart" and not self.rebooting:
             self.rebooting = True
-            if self.ring:
-                self.ring.show("red")
+            self.feedback("red")
             LOG.warning("Continuous power-button hold reached restart threshold")
             try:
                 subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "reboot"], check=True, timeout=5)
@@ -242,7 +258,29 @@ class Hardware:
                 LOG.exception("Restart failed; release and hold again to retry")
                 self.rebooting = False
 
+    def feedback(self, color):
+        now = time.monotonic()
+        if self.ring is None or now < self.led_retry_at:
+            return
+        try:
+            self.ring.show(color)
+        except Exception:
+            # LED drivers must never interrupt power-button timing or reboot handling.
+            LOG.exception("CPS illumination failed; button handling continues")
+            self.led_retry_at = now + 5
+
+    def check_health(self):
+        if self.failure is not None:
+            raise RuntimeError("GPIO timing worker failed") from self.failure
+
     def worker(self):
+        try:
+            self.run_worker()
+        except Exception as error:
+            self.failure = error
+            LOG.exception("GPIO timing worker stopped; service will recover")
+
+    def run_worker(self):
         while not self.stop.is_set():
             while True:
                 try:
@@ -254,8 +292,7 @@ class Hardware:
             now = time.monotonic()
             self.act(self.gesture.tick(now))
             held = 0 if self.gesture.started is None else now - self.gesture.started
-            if self.ring:
-                self.ring.show(ring_color(self.sleeping, held, self.rebooting))
+            self.feedback(ring_color(self.sleeping, held, self.rebooting))
             self.stop.wait(0.02)
 
     def close(self):
@@ -317,6 +354,7 @@ def main():
 
     try:
         while not stopped.is_set():
+            hardware.check_health()
             try:
                 now = time.monotonic()
                 while True:

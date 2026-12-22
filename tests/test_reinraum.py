@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from reinraum.common import load_config
-from reinraum.controller import Hardware, PowerGesture, check_cec_result, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
+from reinraum.controller import Hardware, PowerGesture, Ring, check_cec_result, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
 from reinraum.player import Player, collection
 from reinraum.sync import synchronize
 
@@ -72,12 +72,40 @@ class GestureTests(unittest.TestCase):
 
     def test_restart_invokes_only_narrow_reboot_command(self):
         h = Hardware.__new__(Hardware)
-        h.rebooting, h.ring = False, None
+        h.rebooting, h.ring, h.led_retry_at = False, None, 0
         with patch("reinraum.controller.subprocess.run") as run:
             h.act("restart")
             h.act("restart")
             run.assert_called_once_with(["sudo", "-n", "/usr/bin/systemctl", "reboot"],
                                         check=True, timeout=5)
+
+    def test_led_driver_failure_cannot_prevent_reboot_request(self):
+        h = Hardware.__new__(Hardware)
+        h.rebooting, h.led_retry_at = False, 0
+        h.ring = Mock()
+        h.ring.show.side_effect = RuntimeError("GPIO busy")
+        with patch("reinraum.controller.subprocess.run") as run, self.assertLogs(level="ERROR"):
+            h.act("restart")
+            run.assert_called_once()
+        self.assertTrue(h.rebooting)
+
+    def test_unchanged_ring_color_does_not_reclaim_gpio(self):
+        ring = Ring.__new__(Ring)
+        ring.pins = [Mock(), Mock(), Mock()]
+        ring.active = set()
+        ring.show("blue")
+        ring.show("blue")
+        ring.show("blue")
+        ring.pins[2].output_with_state.assert_called_once_with(0)
+
+    def test_failed_worker_is_reported_for_service_recovery(self):
+        h = Hardware.__new__(Hardware)
+        h.failure = None
+        h.run_worker = Mock(side_effect=RuntimeError("driver failure"))
+        with self.assertLogs(level="ERROR"):
+            h.worker()
+        with self.assertRaises(RuntimeError):
+            h.check_health()
 
     def test_cec_power_response(self):
         self.assertTrue(parse_power_status("REPORT_POWER_STATUS (0x90): pwr-state: on (0x00)"))
