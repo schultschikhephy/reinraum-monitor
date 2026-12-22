@@ -1,0 +1,23 @@
+[Unit]
+Description=Reinraum buttons, TV control and local media player
+After=systemd-user-sessions.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=reinraum
+Group=reinraum
+WorkingDirectory=/opt/reinraum
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/reinraum/.Xauthority
+Environment=REINRAUM_RUNTIME=/run/reinraum
+RuntimeDirectory=reinraum
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 -m reinraum.controller --config /etc/reinraum/config.toml
+Restart=always
+RestartSec=2
+SyslogIdentifier=reinraum
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

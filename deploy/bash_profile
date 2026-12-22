@@ -1,0 +1,5 @@
+# Dedicated kiosk account only. SSH sessions do not start a second player.
+if [[ -z ${DISPLAY:-} && $(tty) == /dev/tty1 ]]; then
+    cd /opt/reinraum || exit 1
+    exec startx /opt/reinraum/xsession.sh -- :0 vt1 -keeptty -nocursor -nolisten tcp
+fi

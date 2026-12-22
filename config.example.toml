@@ -1,0 +1,41 @@
+# Raspberry Pi 3B / Pi 5, Raspberry Pi OS Lite 64-bit Trixie.
+# Python 3.11+. GPIO numbers are BCM numbers.
+[buttons]
+power = 17
+next = 5             # proposed additional button: physical pin 29 to GND
+previous = 6         # proposed additional button: physical pin 31 to GND
+play_pause = 13      # proposed additional button: physical pin 33 to GND
+debounce_seconds = 0.06
+restart_hold_seconds = 7.0
+# Enable only after confirming a momentary NO CPS and its wiring.
+enabled = false
+
+[led]
+# Existing red/green/blue wires control the CPS illumination, not extra buttons.
+enabled = false      # enable after checking the exact CPS variant
+red = 27
+green = 22
+blue = 23
+
+[display]
+short_press = "wake"  # "wake" (also works after remote-controlled sleep) or "toggle"
+sleep_after_seconds = 1800 # no button activity; 0 disables automatic standby
+wake_on_start = true
+cec_device = "/dev/cec0" # use cec-ctl --list-devices to check
+cec_version = "1.4"
+cec_physical_address = "" # blank: query adapter; e.g. "1.0.0.0"
+
+[media]
+fallback = "/var/lib/reinraum/fallback"
+cache = "/var/lib/reinraum/cache"
+image_seconds = 10
+refresh_seconds = 5
+mute = true
+
+[network]
+# An rclone remote. SMB example: "media:share-name/folder".
+# Leave blank to use only local fallback media.
+source = ""
+rclone_config = "/etc/reinraum/rclone.conf"
+timeout_seconds = 300
+max_bytes = 8000000000 # maximum complete media collection, adjust to SD capacity
