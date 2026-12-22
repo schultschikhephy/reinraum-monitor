@@ -56,6 +56,9 @@ visudo -cf /etc/sudoers.d/reinraum
 install -d /etc/systemd/logind.conf.d
 install -m 644 "$project/deploy/logind.conf" /etc/systemd/logind.conf.d/reinraum.conf
 systemctl daemon-reload
+if [[ -f /etc/systemd/system/reinraum-button.service ]]; then
+    systemctl disable --now reinraum-button.service
+fi
 systemctl enable getty@tty1.service reinraum.service reinraum-sync.timer
 systemctl start reinraum-sync.timer
 echo "Installed. Check /etc/reinraum/config.toml and CPS wiring, then reboot manually."

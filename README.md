@@ -44,6 +44,24 @@ NEXT/PREVIOUS wrap at the end/start of the playlist. PLAY/PAUSE pauses both vide
 
 ## Installation on the Pi
 
+To keep an existing Raspberry Pi OS installation and start with only the CPS button, use the smaller installer instead:
+
+```sh
+sudo bash scripts/install-buttons.sh
+sudo nano /etc/reinraum/button.toml
+```
+
+It requires Python 3.11+ and installs GPIO Zero, lgpio and the CEC tools. It leaves the desktop, console login and media setup alone. After verifying the CPS supply/contact wiring, set `enabled = true` in `[buttons]` and `[led]`, check `cec_device`, then run:
+
+```sh
+sudo systemctl enable --now reinraum-button.service
+journalctl -u reinraum-button.service -f
+```
+
+This mode claims only GPIO17 and the three ring-control GPIOs. It configures CEC and queries the monitor at startup without sending wake or standby. Its initial standby timer is disabled, so the monitor's existing sleep policy remains in effect; short press wakes it and a continuous 7-second hold requests reboot. The separate navigation pins and mpv are unused. Test a short press first, then a 6-second hold/release, and finally a 7-second hold when a restart is acceptable. Stop the service with `sudo systemctl disable --now reinraum-button.service`.
+
+For a complete slideshow appliance on a fresh Lite installation:
+
 1. Flash Raspberry Pi OS Lite 64-bit Trixie to the SD card. In Raspberry Pi Imager, create an administrator account, configure networking and enable SSH. Keep that account separate from the dedicated `reinraum` playback account created below.
 2. Connect the Pi's HDMI0 port to the TV with a CEC-capable cable. Enable HDMI-CEC / Anynet+ in the TV settings. Keep the Pi on an independent, permanent power supply; do not power it from the TV's USB port.
 3. Copy this project to the Pi. From the project directory, run:

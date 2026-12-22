@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from reinraum.common import load_config
-from reinraum.controller import Hardware, PowerGesture, gpio_chip, parse_power_status, ring_color
+from reinraum.controller import Hardware, PowerGesture, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
 from reinraum.player import Player, collection
 from reinraum.sync import synchronize
 
@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GestureTests(unittest.TestCase):
+    def test_button_only_mode_does_not_claim_navigation_pins(self):
+        cfg = {"buttons": {"enabled": True, "navigation_enabled": True}}
+        self.assertFalse(prepare_mode(cfg, True)["buttons"]["navigation_enabled"])
+
     def test_short_press_only_on_release(self):
         g = PowerGesture()
         self.assertIsNone(g.edge(True, 10))
@@ -127,6 +131,20 @@ class MediaTests(unittest.TestCase):
             (staging / "remote.MP4").write_bytes(content)
             return subprocess.CompletedProcess(args, 0)
         return run
+
+    def test_button_only_service_never_starts_player_or_changes_power_on_start(self):
+        with patch("sys.argv", ["controller", "--buttons-only"]), \
+             patch("reinraum.controller.load_config", return_value=self.cfg), \
+             patch("reinraum.controller.Hardware"), \
+             patch("reinraum.controller.Television") as television, \
+             patch("reinraum.controller.Player") as player, \
+             patch("reinraum.controller.signal.signal"), \
+             patch("reinraum.controller.threading.Event") as event, \
+             patch.dict("os.environ", {"REINRAUM_RUNTIME": str(self.root / "runtime")}):
+            event.return_value.is_set.side_effect = [False, True]
+            controller_main()
+            player.assert_not_called()
+            television.return_value.request.assert_called_once_with(None)
 
     def test_first_boot_uses_fallback(self):
         self.assertEqual(collection(self.cfg["media"]), [str((self.fallback / "offline.png").resolve())])

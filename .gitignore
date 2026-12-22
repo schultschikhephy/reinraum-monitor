@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 rclone.conf
 config.local.toml
+.local/

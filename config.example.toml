@@ -9,6 +9,7 @@ debounce_seconds = 0.06
 restart_hold_seconds = 7.0
 # Enable only after confirming a momentary NO CPS and its wiring.
 enabled = false
+navigation_enabled = true # false when only the CPS is installed
 
 [led]
 # Existing red/green/blue wires control the CPS illumination, not extra buttons.

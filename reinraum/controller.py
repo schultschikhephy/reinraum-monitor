@@ -93,6 +93,8 @@ class Television:
                 try:
                     self.call("--playback", "--osd-name", "Reinraum",
                               "--cec-version-" + self.cfg["cec_version"])
+                    if awake is None:  # configure/query only; preserve monitor power at startup
+                        break
                     self.call("--to", "0", "--image-view-on" if awake else "--standby")
                     if awake:
                         physical = self.cfg["cec_physical_address"]
@@ -176,7 +178,8 @@ class Hardware:
             Device.pin_factory = LGPIOFactory(chip=gpio_chip())
             self.ring = Ring(cfg["led"])
             if cfg["buttons"]["enabled"]:
-                for action in ("power", "next", "previous", "play_pause"):
+                actions = ("power", "next", "previous", "play_pause") if cfg["buttons"].get("navigation_enabled", True) else ("power",)
+                for action in actions:
                     button = Button(cfg["buttons"][action], pull_up=True,
                                     bounce_time=cfg["buttons"]["debounce_seconds"])
                     self.buttons.append(button)
@@ -195,6 +198,7 @@ class Hardware:
 
     def act(self, action):
         if action == "short" and not self.rebooting:
+            LOG.info("CPS short press; requesting monitor wake")
             self.events.put(("power_short", time.monotonic()))
         elif action == "restart" and not self.rebooting:
             self.rebooting = True
@@ -214,6 +218,7 @@ class Hardware:
                     pressed, timestamp = self.edges.get_nowait()
                 except queue.Empty:
                     break
+                LOG.info("CPS %s", "pressed" if pressed else "released")
                 self.act(self.gesture.edge(pressed, timestamp))
             now = time.monotonic()
             self.act(self.gesture.tick(now))
@@ -231,12 +236,19 @@ class Hardware:
             self.ring.close()
 
 
+def prepare_mode(cfg, buttons_only):
+    if buttons_only:
+        cfg["buttons"]["navigation_enabled"] = False
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="/etc/reinraum/config.toml")
+    parser.add_argument("--buttons-only", action="store_true", help="Control CPS and CEC without starting a media player")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    cfg = load_config(args.config)
+    cfg = prepare_mode(load_config(args.config), args.buttons_only)
     runtime = Path(os.environ.get("REINRAUM_RUNTIME", str(Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "reinraum")))
     runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
     events = queue.Queue()
@@ -244,11 +256,12 @@ def main():
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stopped.set())
     hardware = Hardware(cfg, events)
-    player = Player(cfg["media"], runtime)
+    player = None if args.buttons_only else Player(cfg["media"], runtime)
     tv = Television(cfg["display"], events)
     sleeping = not cfg["display"]["wake_on_start"]
-    player.sleeping = sleeping
-    tv.request(not sleeping)
+    if player:
+        player.sleeping = sleeping
+    tv.request(None if args.buttons_only else not sleeping)
     last_activity = time.monotonic()
     next_refresh = 0
 
@@ -256,10 +269,11 @@ def main():
         nonlocal sleeping
         sleeping = not awake
         hardware.sleeping = sleeping
-        player.sleeping = sleeping
+        if player:
+            player.sleeping = sleeping
         tv.request(awake)
         # Wake commands must reach the TV even if X/mpv are not available yet.
-        if player.process is not None and player.process.poll() is None:
+        if player and player.process is not None and player.process.poll() is None:
             player.apply_pause()
 
     try:
@@ -274,8 +288,9 @@ def main():
                     if action in ("tv_awake", "tv_sleep"):
                         sleeping = action == "tv_sleep"
                         hardware.sleeping = sleeping
-                        player.sleeping = sleeping
-                        if player.process is not None and player.process.poll() is None:
+                        if player:
+                            player.sleeping = sleeping
+                        if player and player.process is not None and player.process.poll() is None:
                             player.apply_pause()
                         if not sleeping:
                             last_activity = now
@@ -283,7 +298,7 @@ def main():
                     last_activity = now
                     if action == "power_short":
                         display(True if cfg["display"]["short_press"] == "wake" else sleeping)
-                    else:
+                    elif player:
                         if sleeping:
                             display(True)  # first navigation press wakes without skipping
                         elif action == "play_pause":
@@ -293,17 +308,20 @@ def main():
                 idle = cfg["display"]["sleep_after_seconds"]
                 if idle and not sleeping and now - last_activity >= idle and not hardware.holding:
                     display(False)
-                player.ensure_running()
-                if now >= next_refresh:
+                if player:
+                    player.ensure_running()
+                if player and now >= next_refresh:
                     player.refresh()
                     next_refresh = now + cfg["media"]["refresh_seconds"]
             except OSError:
                 LOG.exception("Player communication failed; recovering application")
-                player.close()
+                if player:
+                    player.close()
                 stopped.wait(1)
             stopped.wait(0.02)
     finally:
-        player.close()
+        if player:
+            player.close()
         hardware.close()
 
 
