@@ -56,6 +56,17 @@ def parse_power_status(output):
     return None if match is None else match.group(1).lower() == "on"
 
 
+def check_cec_result(output, args):
+    # cec-ctl may return exit status 0 even when the kernel could not transmit.
+    failures = ("Tx, Timeout", "Tx, Not Acknowledged", "Tx, Arbitration Lost",
+                "Tx, Low Drive", "Tx, Error", "Max Retries", "Adapter is unconfigured")
+    if any(failure.lower() in output.lower() for failure in failures):
+        raise OSError("CEC transmission failed: " + output.strip())
+    if "--playback" in args and "Not Allocated" in output:
+        raise OSError("CEC could not allocate a playback address; check display CEC settings and cable")
+    return output
+
+
 class Television:
     def __init__(self, cfg, events):
         self.cfg = cfg
@@ -68,8 +79,9 @@ class Television:
         self.requests.put(awake)
 
     def call(self, *args):
-        return subprocess.run(["cec-ctl", "--device", self.cfg["cec_device"], *args],
-                              capture_output=True, text=True, timeout=4, check=True).stdout
+        result = subprocess.run(["cec-ctl", "--device", self.cfg["cec_device"], *args],
+                                capture_output=True, text=True, timeout=4, check=True)
+        return check_cec_result(result.stdout + result.stderr, args)
 
     def worker(self):
         poll_after = 0

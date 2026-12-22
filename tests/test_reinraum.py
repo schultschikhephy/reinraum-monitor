@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from reinraum.common import load_config
-from reinraum.controller import Hardware, PowerGesture, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
+from reinraum.controller import Hardware, PowerGesture, check_cec_result, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
 from reinraum.player import Player, collection
 from reinraum.sync import synchronize
 
@@ -83,6 +83,14 @@ class GestureTests(unittest.TestCase):
         self.assertFalse(parse_power_status("pwr-state: standby (0x01)"))
         self.assertIsNone(parse_power_status("Tx, Not Acknowledged"))
         self.assertIsNone(parse_power_status("pwr-state: to-on (0x02)"))
+
+    def test_cec_zero_exit_status_transmit_failures_are_reported(self):
+        for result in ("Tx, Timeout, Max Retries", "Tx, Not Acknowledged", "Adapter is unconfigured"):
+            with self.assertRaises(OSError):
+                check_cec_result(result, ("--image-view-on",))
+        with self.assertRaises(OSError):
+            check_cec_result("Logical Address : Not Allocated", ("--playback",))
+        self.assertEqual(check_cec_result("Tx, OK", ("--image-view-on",)), "Tx, OK")
 
     def test_rp1_gpiochip_detected_across_kernel_numbering(self):
         with tempfile.TemporaryDirectory() as directory:
