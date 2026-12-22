@@ -16,9 +16,9 @@ def load_config(path):
         pins += [led[key] for key in ("red", "green", "blue")]
     if any(type(pin) is not int or not 0 <= pin <= 27 for pin in pins) or len(set(pins)) != len(pins):
         raise ValueError("GPIO assignments must be distinct BCM pins 0..27")
-    if b["restart_hold_seconds"] < 7 or b["debounce_seconds"] <= 0:
-        raise ValueError("Restart hold must be at least 7 seconds; debounce must be positive")
-    if d["short_press"] not in ("toggle", "wake") or d["sleep_after_seconds"] < 0:
+    if b["debounce_seconds"] <= 0 or b.get("input_mode", "latching") not in ("latching", "momentary"):
+        raise ValueError("Invalid button debounce or input mode")
+    if d["sleep_after_seconds"] < 0:
         raise ValueError("Invalid display behavior")
     if m["image_seconds"] <= 0 or m["refresh_seconds"] <= 0:
         raise ValueError("Media timings must be positive")

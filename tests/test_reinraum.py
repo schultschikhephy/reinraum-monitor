@@ -1,5 +1,6 @@
 import json
 import os
+import queue
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from reinraum.common import load_config
-from reinraum.controller import Hardware, PowerGesture, Ring, check_cec_result, gpio_chip, main as controller_main, parse_power_status, prepare_mode, ring_color
+from reinraum.controller import Hardware, TouchGesture, Television, Ring, check_cec_result, gpio_chip, main as controller_main, parse_power_status, prepare_mode
 from reinraum.player import Player, collection
 from reinraum.sync import synchronize
 
@@ -15,79 +16,69 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class GestureTests(unittest.TestCase):
+
+    def test_latching_contact_toggles_on_each_change_without_boot_action(self):
+        gesture = TouchGesture(initially_pressed=True)
+        self.assertIsNone(gesture.edge(True, 0))
+        self.assertEqual(gesture.edge(False, 1), "toggle")
+        self.assertIsNone(gesture.edge(False, 20))
+        self.assertEqual(gesture.edge(True, 21), "toggle")
+
+    def test_momentary_contact_toggles_once_per_touch(self):
+        gesture = TouchGesture(mode="momentary")
+        self.assertEqual(gesture.edge(True, 0), "toggle")
+        self.assertIsNone(gesture.edge(False, 2))
+
+    def test_led_failure_does_not_prevent_touch_event_or_invoke_commands(self):
+        hardware = Hardware.__new__(Hardware)
+        hardware.events = queue.Queue()
+        hardware.led_retry_at = 0
+        hardware.ring = Mock()
+        hardware.ring.show.side_effect = RuntimeError("GPIO busy")
+        with patch("reinraum.controller.subprocess.run") as command, self.assertLogs(level="ERROR"):
+            hardware.feedback("blue")
+            hardware.act("toggle")
+            command.assert_not_called()
+        self.assertEqual(hardware.events.get_nowait()[0], "power_toggle")
+
+    def test_toggle_on_tv_sends_standby_and_reports_green_state(self):
+        tv = Television.__new__(Television)
+        tv.configured = True
+        tv.events = queue.Queue()
+        tv.assumed_awake = True
+        tv.reported = None
+        tv.call = Mock(side_effect=["pwr-state: on (0x00)", "Tx, OK", "pwr-state: standby (0x01)"])
+        tv.apply_request("toggle")
+        tv.call.assert_any_call("--to", "0", "--standby")
+        self.assertEqual(tv.events.get_nowait()[0], "cec_pending")
+        self.assertEqual(tv.events.get_nowait()[0], "tv_sleep")
+
+    def test_toggle_standby_tv_sends_wake_and_selects_hdmi(self):
+        tv = Television.__new__(Television)
+        tv.configured = True
+        tv.events = queue.Queue()
+        tv.assumed_awake = False
+        tv.reported = None
+        tv.cfg = {"cec_physical_address": "1.0.0.0"}
+        tv.call = Mock(side_effect=["pwr-state: standby (0x01)", "Tx, OK", "Tx, OK", "pwr-state: on (0x00)"])
+        tv.apply_request("toggle")
+        tv.call.assert_any_call("--to", "0", "--image-view-on")
+        tv.call.assert_any_call("--to", "0", "--active-source", "phys-addr=1.0.0.0")
+        self.assertEqual(tv.events.get_nowait()[0], "cec_pending")
+        self.assertEqual(tv.events.get_nowait()[0], "tv_awake")
+
     def test_button_only_mode_does_not_claim_navigation_pins(self):
         cfg = {"buttons": {"enabled": True, "navigation_enabled": True}}
         self.assertFalse(prepare_mode(cfg, True)["buttons"]["navigation_enabled"])
 
-    def test_short_press_only_on_release(self):
-        g = PowerGesture()
-        self.assertIsNone(g.edge(True, 10))
-        self.assertIsNone(g.tick(16.999))
-        self.assertEqual(g.edge(False, 16.999), "short")
-        self.assertIsNone(g.tick(30))
 
-    def test_restart_once_at_seven_seconds(self):
-        g = PowerGesture()
-        g.edge(True, 10)
-        self.assertIsNone(g.tick(16.999))
-        self.assertEqual(g.tick(17), "restart")
-        self.assertIsNone(g.tick(40))
-        self.assertIsNone(g.edge(False, 41))
 
-    def test_release_at_threshold_is_restart_even_if_tick_delayed(self):
-        g = PowerGesture()
-        g.edge(True, 0)
-        self.assertEqual(g.edge(False, 7), "restart")
-        self.assertIsNone(g.tick(8))
 
-    def test_separate_presses_do_not_accumulate(self):
-        g = PowerGesture()
-        for start in (0, 10, 20):
-            g.edge(True, start)
-            self.assertEqual(g.edge(False, start + 4), "short")
 
-    def test_boot_held_requires_release_before_arming(self):
-        g = PowerGesture(initially_pressed=True)
-        g.edge(True, 0)
-        self.assertIsNone(g.tick(100))
-        self.assertIsNone(g.edge(False, 101))
-        g.edge(True, 102)
-        self.assertEqual(g.tick(109), "restart")
 
-    def test_hold_can_be_repeated(self):
-        g = PowerGesture()
-        for start in (0, 20):
-            g.edge(True, start)
-            self.assertEqual(g.tick(start + 7), "restart")
-            self.assertIsNone(g.edge(False, start + 8))
 
-    def test_led_states(self):
-        self.assertEqual(ring_color(True, 0), "green")
-        self.assertEqual(ring_color(False, 0), "blue")
-        self.assertEqual(ring_color(False, 4.999), "blue")
-        self.assertEqual(ring_color(False, 5), "red")
-        self.assertEqual(ring_color(False, 5.25), "off")
-        self.assertEqual(ring_color(False, 6.5), "red")
-        self.assertEqual(ring_color(True, 7, True), "red")
 
-    def test_restart_invokes_only_narrow_reboot_command(self):
-        h = Hardware.__new__(Hardware)
-        h.rebooting, h.ring, h.led_retry_at = False, None, 0
-        with patch("reinraum.controller.subprocess.run") as run:
-            h.act("restart")
-            h.act("restart")
-            run.assert_called_once_with(["sudo", "-n", "/usr/bin/systemctl", "reboot"],
-                                        check=True, timeout=5)
 
-    def test_led_driver_failure_cannot_prevent_reboot_request(self):
-        h = Hardware.__new__(Hardware)
-        h.rebooting, h.led_retry_at = False, 0
-        h.ring = Mock()
-        h.ring.show.side_effect = RuntimeError("GPIO busy")
-        with patch("reinraum.controller.subprocess.run") as run, self.assertLogs(level="ERROR"):
-            h.act("restart")
-            run.assert_called_once()
-        self.assertTrue(h.rebooting)
 
     def test_unchanged_ring_color_does_not_reclaim_gpio(self):
         ring = Ring.__new__(Ring)
@@ -195,6 +186,25 @@ class MediaTests(unittest.TestCase):
             controller_main()
             player.assert_not_called()
             television.return_value.request.assert_called_once_with(None)
+
+    def test_standby_color_persists_through_touch_and_cec_delay(self):
+        original_directory = os.getcwd()
+        self.addCleanup(os.chdir, original_directory)
+        with patch("sys.argv", ["controller", "--buttons-only"]), \
+             patch("reinraum.controller.load_config", return_value=self.cfg), \
+             patch("reinraum.controller.Hardware") as hardware, \
+             patch("reinraum.controller.Television") as television, \
+             patch("reinraum.controller.signal.signal"), \
+             patch("reinraum.controller.threading.Event") as event, \
+             patch.dict("os.environ", {"REINRAUM_RUNTIME": str(self.root / "runtime")}):
+            def start_tv(cfg, events):
+                for action in ("tv_sleep", "power_toggle", "cec_pending", "cec_failed"):
+                    events.put((action, 0))
+                return Mock()
+            television.side_effect = start_tv
+            event.return_value.is_set.side_effect = [False, True]
+            controller_main()
+            self.assertEqual(hardware.return_value.color, "green")
 
     def test_gpio_check_uses_writable_runtime_without_cec_or_player(self):
         original_directory = os.getcwd()

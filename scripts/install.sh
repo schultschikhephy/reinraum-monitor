@@ -50,9 +50,9 @@ install -d /etc/systemd/system/getty@tty1.service.d
 install -m 644 "$project/deploy/autologin.conf" /etc/systemd/system/getty@tty1.service.d/reinraum.conf
 install -m 644 "$project/deploy/reinraum.service" "$project/deploy/reinraum-sync.service" "$project/deploy/reinraum-sync.timer" \
     /etc/systemd/system/
-# Grant just this command, without giving the playback process general sudo.
-install -m 440 "$project/deploy/sudoers" /etc/sudoers.d/reinraum
-visudo -cf /etc/sudoers.d/reinraum
+if [[ -f /etc/sudoers.d/reinraum ]] && [[ $(cat /etc/sudoers.d/reinraum) == 'reinraum ALL=(root) NOPASSWD: /usr/bin/systemctl reboot' ]]; then
+    rm -- /etc/sudoers.d/reinraum
+fi
 # Pi 5's hardware power key must not suspend/shut down this always-on appliance.
 install -d /etc/systemd/logind.conf.d
 install -m 644 "$project/deploy/logind.conf" /etc/systemd/logind.conf.d/reinraum.conf

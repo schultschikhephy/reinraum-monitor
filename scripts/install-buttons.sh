@@ -43,8 +43,10 @@ if [[ ! -e /etc/reinraum/button.toml ]]; then
     sed -i 's/^sleep_after_seconds = 1800 /sleep_after_seconds = 0 /' /etc/reinraum/button.toml
 fi
 install -m 644 "$project/deploy/reinraum-button.service" /etc/systemd/system/
-install -m 440 "$project/deploy/sudoers" /etc/sudoers.d/reinraum
-visudo -cf /etc/sudoers.d/reinraum
+# Remove only this project's obsolete, exact reboot authorization.
+if [[ -f /etc/sudoers.d/reinraum ]] && [[ $(cat /etc/sudoers.d/reinraum) == 'reinraum ALL=(root) NOPASSWD: /usr/bin/systemctl reboot' ]]; then
+    rm -- /etc/sudoers.d/reinraum
+fi
 systemctl daemon-reload
 if $activate; then
     systemctl stop reinraum-button.service

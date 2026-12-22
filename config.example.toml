@@ -6,8 +6,8 @@ next = 5             # proposed additional button: physical pin 29 to GND
 previous = 6         # proposed additional button: physical pin 31 to GND
 play_pause = 13      # proposed additional button: physical pin 33 to GND
 debounce_seconds = 0.06
-restart_hold_seconds = 7.0
-# Enable only after confirming a momentary NO CPS and its wiring.
+input_mode = "latching" # both contact transitions represent a tap; "momentary" uses press only
+# Enable after verifying the CPS wiring. The CPS never reboots the Pi.
 enabled = false
 navigation_enabled = true # false when only the CPS is installed
 
@@ -19,7 +19,6 @@ green = 22
 blue = 23
 
 [display]
-short_press = "wake"  # "wake" (also works after remote-controlled sleep) or "toggle"
 sleep_after_seconds = 1800 # no button activity; 0 disables automatic standby
 wake_on_start = true
 cec_device = "/dev/cec0" # use cec-ctl --list-devices to check
