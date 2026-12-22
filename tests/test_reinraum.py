@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -152,6 +153,8 @@ class MediaTests(unittest.TestCase):
         return run
 
     def test_button_only_service_never_starts_player_or_changes_power_on_start(self):
+        original_directory = os.getcwd()
+        self.addCleanup(os.chdir, original_directory)
         with patch("sys.argv", ["controller", "--buttons-only"]), \
              patch("reinraum.controller.load_config", return_value=self.cfg), \
              patch("reinraum.controller.Hardware"), \
@@ -164,6 +167,22 @@ class MediaTests(unittest.TestCase):
             controller_main()
             player.assert_not_called()
             television.return_value.request.assert_called_once_with(None)
+
+    def test_gpio_check_uses_writable_runtime_without_cec_or_player(self):
+        original_directory = os.getcwd()
+        self.addCleanup(os.chdir, original_directory)
+        runtime = self.root / "runtime"
+        with patch("sys.argv", ["controller", "--buttons-only", "--check-hardware"]), \
+             patch("reinraum.controller.load_config", return_value=self.cfg), \
+             patch("reinraum.controller.Hardware") as hardware, \
+             patch("reinraum.controller.Television") as television, \
+             patch("reinraum.controller.Player") as player, \
+             patch("reinraum.controller.signal.signal"), \
+             patch.dict("os.environ", {"REINRAUM_RUNTIME": str(runtime)}):
+            hardware.side_effect = lambda *args: Mock() if Path.cwd() == runtime else self.fail("GPIO opened outside runtime directory")
+            controller_main()
+            television.assert_not_called()
+            player.assert_not_called()
 
     def test_first_boot_uses_fallback(self):
         self.assertEqual(collection(self.cfg["media"]), [str((self.fallback / "offline.png").resolve())])

@@ -47,9 +47,13 @@ install -m 440 "$project/deploy/sudoers" /etc/sudoers.d/reinraum
 visudo -cf /etc/sudoers.d/reinraum
 systemctl daemon-reload
 if $activate; then
+    systemctl stop reinraum-button.service
     # Explicit opt-in for a CPS whose wiring has already been checked.
     sed -i '/^\[buttons\]/,/^\[/s/^enabled = false/enabled = true/' /etc/reinraum/button.toml
     sed -i '/^\[led\]/,/^\[/s/^enabled = false/enabled = true/' /etc/reinraum/button.toml
+    install -d -o reinraum -g reinraum -m 700 /run/reinraum
+    runuser -u reinraum -- env PYTHONPATH=/opt/reinraum REINRAUM_RUNTIME=/run/reinraum \
+        /usr/bin/python3 -m reinraum.controller --buttons-only --check-hardware --config /etc/reinraum/button.toml
     systemctl enable reinraum-button.service
     systemctl restart reinraum-button.service
     echo "CPS/CEC service enabled and started. No reboot was requested."

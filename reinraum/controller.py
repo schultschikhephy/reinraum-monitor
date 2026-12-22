@@ -277,16 +277,24 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="/etc/reinraum/config.toml")
     parser.add_argument("--buttons-only", action="store_true", help="Control CPS and CEC without starting a media player")
+    parser.add_argument("--check-hardware", action="store_true", help="Open and close configured GPIO devices without CEC or reboot actions")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = prepare_mode(load_config(args.config), args.buttons_only)
     runtime = Path(os.environ.get("REINRAUM_RUNTIME", str(Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "reinraum")))
     runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # lgpio creates its notification FIFO relative to the process working directory.
+    # /opt/reinraum is deliberately read-only to the service account.
+    os.chdir(runtime)
     events = queue.Queue()
     stopped = threading.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stopped.set())
     hardware = Hardware(cfg, events)
+    if args.check_hardware:
+        hardware.close()
+        LOG.info("Configured GPIO devices opened and closed successfully")
+        return
     player = None if args.buttons_only else Player(cfg["media"], runtime)
     tv = Television(cfg["display"], events)
     sleeping = not cfg["display"]["wake_on_start"]
