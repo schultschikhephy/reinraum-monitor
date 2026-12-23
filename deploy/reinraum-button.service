@@ -1,6 +1,7 @@
 [Unit]
 Description=Reinraum CPS button and HDMI-CEC control
-After=systemd-user-sessions.service
+After=systemd-user-sessions.service reinraum-led.service
+Requires=reinraum-led.service
 Conflicts=reinraum.service
 StartLimitIntervalSec=0
 
@@ -10,6 +11,7 @@ User=reinraum
 Group=reinraum
 WorkingDirectory=/opt/reinraum
 Environment=REINRAUM_RUNTIME=/run/reinraum
+Environment=REINRAUM_LED_SOCKET=/run/reinraum-led/status.sock
 RuntimeDirectory=reinraum
 RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/python3 -m reinraum.controller --buttons-only --config /etc/reinraum/button.toml

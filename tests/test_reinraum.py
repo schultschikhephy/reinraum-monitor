@@ -33,6 +33,8 @@ class GestureTests(unittest.TestCase):
         hardware = Hardware.__new__(Hardware)
         hardware.events = queue.Queue()
         hardware.led_retry_at = 0
+        hardware.errors = set()
+        hardware.last_main_tick = 0
         hardware.ring = Mock()
         hardware.ring.show.side_effect = RuntimeError("GPIO busy")
         with patch("reinraum.controller.subprocess.run") as command, self.assertLogs(level="ERROR"):

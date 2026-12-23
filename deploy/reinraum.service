@@ -1,6 +1,7 @@
 [Unit]
 Description=Reinraum buttons, TV control and local media player
-After=systemd-user-sessions.service
+After=systemd-user-sessions.service reinraum-led.service
+Requires=reinraum-led.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -11,6 +12,7 @@ WorkingDirectory=/opt/reinraum
 Environment=DISPLAY=:0
 Environment=XAUTHORITY=/home/reinraum/.Xauthority
 Environment=REINRAUM_RUNTIME=/run/reinraum
+Environment=REINRAUM_LED_SOCKET=/run/reinraum-led/status.sock
 RuntimeDirectory=reinraum
 RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/python3 -m reinraum.controller --config /etc/reinraum/config.toml

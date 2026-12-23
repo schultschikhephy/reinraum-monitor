@@ -12,6 +12,7 @@ import time
 
 from .common import load_config
 from .player import Player
+from .status import SocketRing
 
 LOG = logging.getLogger(__name__)
 
@@ -52,7 +53,12 @@ class Television:
         self.reported = None
         self.assumed_awake = cfg["wake_on_start"]
         self.configured = False
-        threading.Thread(target=self.worker, daemon=True, name="cec").start()
+        self.thread = threading.Thread(target=self.worker, daemon=True, name="cec")
+        self.thread.start()
+
+    def check_health(self):
+        if not self.thread.is_alive():
+            raise RuntimeError("CEC worker stopped")
 
     def request(self, awake):
         self.requests.put(awake)
@@ -127,6 +133,7 @@ class Ring:
     def __init__(self, cfg):
         self.pins = []
         self.active = set()
+        self.red_drive_high_off = cfg.get("red_drive_high_off", False)
         if cfg["enabled"]:
             from gpiozero import Device
             # CPS LED control: sink LOW for ON; high impedance for OFF.
@@ -148,9 +155,13 @@ class Ring:
                 pin.output_with_state(0)
                 self.active.add(i)
             else:
-                pin.function = "input"
+                if i == 0 and self.red_drive_high_off:
+                    # The external pull-down makes red the power-on default.
+                    pin.output_with_state(1)
+                else:
+                    pin.function = "input"
                 self.active.discard(i)
-                if pin.pull != "floating":
+                if not (i == 0 and self.red_drive_high_off) and pin.pull != "floating":
                     pin.pull = "floating"
 
     def close(self):
@@ -201,7 +212,9 @@ class Hardware:
         self.edges = queue.Queue()
         self.stop = threading.Event()
         self.sleeping = not cfg["display"]["wake_on_start"]
-        self.color = "green" if self.sleeping else "blue"
+        self.color = "red"
+        self.errors = set()
+        self.last_main_tick = time.monotonic()
         self.buttons = []
         self.ring = None
         self.led_retry_at = 0
@@ -211,7 +224,8 @@ class Hardware:
             from gpiozero import Button, Device
             from gpiozero.pins.lgpio import LGPIOFactory
             Device.pin_factory = LGPIOFactory(chip=gpio_chip())
-            self.ring = Ring(cfg["led"])
+            external_led = os.environ.get("REINRAUM_LED_SOCKET")
+            self.ring = SocketRing(external_led) if external_led and cfg["led"]["enabled"] else Ring(cfg["led"])
             if cfg["buttons"]["enabled"]:
                 actions = ("power", "next", "previous", "play_pause") if cfg["buttons"].get("navigation_enabled", True) else ("power",)
                 for action in actions:
@@ -237,11 +251,18 @@ class Hardware:
         if self.ring is None or now < self.led_retry_at:
             return
         try:
-            self.ring.show(color)
+            errors = set(self.errors)
+            if now - self.last_main_tick > 15:
+                errors.add("controller_main_loop_stalled")
+            if isinstance(self.ring, SocketRing):
+                self.ring.errors = sorted(errors)
+            self.ring.show("red" if errors else color)
+            self.errors.discard("led_driver_error")
         except Exception:
             # LED drivers must never interrupt touch processing.
             LOG.exception("CPS illumination failed; button handling continues")
             self.led_retry_at = now + 5
+            self.errors.add("led_driver_error")
 
     def check_health(self):
         if self.failure is not None:
@@ -317,7 +338,9 @@ def main():
 
     try:
         while not stopped.is_set():
+            hardware.last_main_tick = time.monotonic()
             hardware.check_health()
+            tv.check_health()
             try:
                 now = time.monotonic()
                 while True:
@@ -326,13 +349,15 @@ def main():
                     except queue.Empty:
                         break
                     if action in ("cec_pending", "cec_failed"):
-                        # Retain the last reported TV state through touches and CEC delays.
+                        if action == "cec_failed":
+                            hardware.errors.add("cec_error")
                         continue
                     if action in ("tv_awake", "tv_sleep"):
                         last_sleeping = sleeping
                         sleeping = action == "tv_sleep"
                         hardware.sleeping = sleeping
                         hardware.color = "green" if sleeping else "blue"
+                        hardware.errors.discard("cec_error")
                         if player:
                             player.sleeping = sleeping
                         if player and player.process is not None and player.process.poll() is None:
@@ -356,10 +381,12 @@ def main():
                     last_activity = now
                 if player:
                     player.ensure_running()
+                    hardware.errors.discard("player_error")
                 if player and now >= next_refresh:
                     player.refresh()
                     next_refresh = now + cfg["media"]["refresh_seconds"]
             except OSError:
+                hardware.errors.add("player_error")
                 LOG.exception("Player communication failed; recovering application")
                 if player:
                     player.close()

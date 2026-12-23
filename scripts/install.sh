@@ -15,6 +15,7 @@ if systemctl is-active --quiet display-manager; then
     exit 1
 fi
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$project/scripts/status-setup.sh"
 apt-get update
 apt-get install -y --no-install-recommends python3 python3-gpiozero python3-lgpio \
     mpv xserver-xorg xserver-xorg-legacy x11-xserver-utils xinit \
@@ -56,7 +57,7 @@ fi
 # Pi 5's hardware power key must not suspend/shut down this always-on appliance.
 install -d /etc/systemd/logind.conf.d
 install -m 644 "$project/deploy/logind.conf" /etc/systemd/logind.conf.d/reinraum.conf
-systemctl daemon-reload
+setup_status /etc/reinraum/config.toml
 if [[ -f /etc/systemd/system/reinraum-button.service ]]; then
     systemctl disable --now reinraum-button.service
 fi

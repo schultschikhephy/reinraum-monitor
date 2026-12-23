@@ -17,6 +17,8 @@ enabled = false      # enable after checking the exact CPS variant
 red = 27
 green = 22
 blue = 23
+# Optional fail-safe pull-down circuit on the red line: HIGH turns red off.
+red_drive_high_off = false
 
 [display]
 sleep_after_seconds = 1800 # no button activity; 0 disables automatic standby

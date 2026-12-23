@@ -10,8 +10,45 @@ The Pi stays powered when the TV sleeps. **Each CPS tap toggles the TV between s
 | --- | --- |
 | TV asleep / waiting for input | Green |
 | TV active | Blue |
+| Starting up, missing controller heartbeat, or detected fault | Red |
 
-The ring retains its last reported TV color during touches, power transitions and temporary CEC failures. Touch/release events never select a color directly.
+The ring retains its reported TV color during touches and ordinary power transitions. A detected error overrides it with red until recovery. Touch/release events never select a color directly.
+
+## Red during boot and errors
+
+GPIO27 (physical pin 13, the existing red wire) is reused; no extra GPIO is required. `reinraum-led.service` owns the RGB pins independently of the TV/button/player process. It starts red and requires a healthy controller heartbeat before showing blue or green. It monitors kernel SD I/O errors, read-only root filesystems, less than 64 MiB free root space, missing controller heartbeats (10 seconds), CEC errors and player errors. An SD I/O error remains latched red for the remainder of that boot, including LED-service restarts. Other faults clear when the corresponding check recovers. Normal offline media fallback does not count as an error.
+
+On the current Pi 3B, the installer also backs up `/boot/firmware/config.txt` to `config.txt.before-reinraum-led` and adds a marked GPIO boot block: release green/blue and pull red LOW. This firmware setting takes effect at the next boot. It requires the firmware to read the boot configuration and is not an instantaneous power-on guarantee. The independent monitor starts early in systemd and uses a process watchdog; it never reboots the Pi.
+
+For default red before software can run, add a **1 kΩ pull-down resistor** between **GPIO27 / physical pin 13** and **GND / physical pin 14**. The red CPS wire stays on pin 13; the resistor goes in parallel from that signal to GND, not in series with the wire. This assumes the standard 3.3 V-compatible CPS LED-control input. Keep both CPS ground leads connected. A fixed GND pin cannot be driven HIGH; do not connect GPIO27 directly to GND.
+
+```text
+GPIO27, pin 13 ----+---- CPS red control wire
+                  |
+                 1 kΩ
+                  |
+GND, pin 14 ------+
+```
+
+Enable this hardware mode with:
+
+```sh
+sudo bash scripts/install-buttons.sh --activate --default-red
+```
+
+It sets `led.red_drive_high_off = true`. Red is then LOW for ON and driven HIGH at 3.3 V for OFF, drawing about 3.3 mA through the 1 kΩ resistor while off. Shut the Pi down normally and disconnect power before changing header wiring. Without a pull-down resistor, omit `--default-red`: software still provides boot/runtime red once it can run. When moving to the full kiosk configuration, also set `red_drive_high_off = true` in its `[led]` section if the resistor remains installed.
+
+A pull-down covers a high-impedance/reset GPIO. It cannot detect a frozen machine that leaves GPIO27 actively HIGH. A complete failure before firmware/Linux can execute is not detectable by software; the resistor provides a default indication, not an SD diagnosis. An independent hardware watchdog/MCU is needed for a guarantee covering a frozen CPU or a stuck output. Confirm the default-red behavior physically before relying on it. If testing with the SD card removed, power down normally before removing it and disconnect power before reinserting it; do not corrupt the card to test this feature.
+
+Inspect the current reason for red, or safely exercise the indicator without an SD fault:
+
+```sh
+cat /run/reinraum-led/state.json
+journalctl -u reinraum-led.service -n 50
+sudo env PYTHONPATH=/opt/reinraum python3 -m reinraum.status_led --test-red 5
+```
+
+The test returns to the real status after five seconds. Runtime state and heartbeat files live in `/run` (RAM), not on the SD card. The status socket accepts only the root/service group; it does not expose a network listener.
 
 The default TV standby timer is **30 minutes without button activity**. Set `sleep_after_seconds = 0` to disable it. Video playback and image changes do not reset this timer. TV standby pauses playback; waking resumes it and preserves a manually paused state. The first navigation-button press while asleep wakes the TV without skipping media. CEC power status is polled to detect TV-remote sleep/wake and update the ring. Failed CEC transmission does not stop GPIO input handling.
 
@@ -60,7 +97,7 @@ sudo systemctl enable --now reinraum-button.service
 journalctl -u reinraum-button.service -f
 ```
 
-This mode claims only GPIO17 and the three ring-control GPIOs. It configures CEC and queries the monitor at startup without sending wake or standby. Its initial standby timer is disabled, so the monitor's existing sleep policy remains in effect. Each tap toggles TV power, and there is no reboot action. The separate navigation pins and mpv are unused. Test one tap to enter standby and wait for the ring to turn green, then another to wake and return to blue. Stop the service with `sudo systemctl disable --now reinraum-button.service`.
+This mode uses GPIO17 for the contact; the independent LED service owns the three ring-control GPIOs. It configures CEC and queries the monitor at startup without sending wake or standby. Its initial standby timer is disabled, so the monitor's existing sleep policy remains in effect. Each tap toggles TV power, and there is no reboot action. The separate navigation pins and mpv are unused. Test one tap to enter standby and wait for the ring to turn green, then another to wake and return to blue. Stopping `reinraum-button.service` makes the independent indicator red. The LED service is enabled separately for early boot and remains available if the controller fails.
 
 If the CPS wiring is already verified, `sudo bash scripts/install-buttons.sh --activate` performs the setup, enables the button and ring in the configuration, and starts the boot service in one step. It does not reboot the Pi. Already installed GPIO and CEC dependencies are reused.
 

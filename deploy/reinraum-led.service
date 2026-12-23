@@ -1,0 +1,30 @@
+[Unit]
+Description=Reinraum boot, SD-card and application fault indicator
+DefaultDependencies=no
+After=local-fs.target systemd-udev-trigger.service
+Before=sysinit.target reinraum-button.service reinraum.service
+RequiresMountsFor=/opt/reinraum /etc/reinraum
+Conflicts=shutdown.target
+Before=shutdown.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=root
+Group=reinraum
+WorkingDirectory=/opt/reinraum
+EnvironmentFile=/etc/reinraum/led.env
+RuntimeDirectory=reinraum-led
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -m reinraum.status_led --config ${REINRAUM_CONFIG}
+ExecStopPost=/usr/bin/python3 -m reinraum.status_led --leave-red --config ${REINRAUM_CONFIG}
+Restart=on-failure
+RestartSec=2
+WatchdogSec=20
+TimeoutStartSec=20
+UMask=0007
+SyslogIdentifier=reinraum-led
+
+[Install]
+WantedBy=sysinit.target

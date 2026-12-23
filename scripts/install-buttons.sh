@@ -2,12 +2,14 @@
 # Add CPS/CEC control to an existing Raspberry Pi OS installation.
 set -euo pipefail
 activate=false
-if [[ ${1:-} == --activate ]]; then
-    activate=true
-elif [[ $# -ne 0 ]]; then
-    echo "Usage: sudo bash scripts/install-buttons.sh [--activate]" >&2
-    exit 1
-fi
+default_red=false
+for option in "$@"; do
+    case "$option" in
+        --activate) activate=true ;;
+        --default-red) default_red=true ;;
+        *) echo "Usage: sudo bash scripts/install-buttons.sh [--activate] [--default-red]" >&2; exit 1 ;;
+    esac
+done
 if [[ $EUID -ne 0 ]]; then
     echo "Run: sudo bash scripts/install-buttons.sh" >&2
     exit 1
@@ -21,6 +23,7 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || {
     exit 1
 }
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$project/scripts/status-setup.sh"
 if ! python3 -c 'import gpiozero, lgpio' || ! command -v cec-ctl >/dev/null || ! command -v sudo >/dev/null; then
     apt-get update
     apt-get install -y --no-install-recommends python3-gpiozero python3-lgpio v4l-utils sudo
@@ -49,18 +52,22 @@ if [[ -f /etc/sudoers.d/reinraum ]] && [[ $(cat /etc/sudoers.d/reinraum) == 'rei
 fi
 systemctl daemon-reload
 if $activate; then
-    systemctl stop reinraum-button.service
+    stop_status_clients
     # Explicit opt-in for a CPS whose wiring has already been checked.
     sed -i '/^\[buttons\]/,/^\[/s/^enabled = false/enabled = true/' /etc/reinraum/button.toml
     sed -i '/^\[led\]/,/^\[/s/^enabled = false/enabled = true/' /etc/reinraum/button.toml
+    setup_status /etc/reinraum/button.toml "$default_red"
     install -d -o reinraum -g reinraum -m 700 /run/reinraum
-    runuser -u reinraum -- env PYTHONPATH=/opt/reinraum REINRAUM_RUNTIME=/run/reinraum \
+    # This check runs before the LED supervisor claims the three LED pins.
+    runuser -u reinraum -- env PYTHONPATH=/opt/reinraum REINRAUM_RUNTIME=/run/reinraum REINRAUM_LED_SOCKET= \
         /usr/bin/python3 -m reinraum.controller --buttons-only --check-hardware --config /etc/reinraum/button.toml
+    systemctl start reinraum-led.service
     systemctl enable reinraum-button.service
     systemctl restart reinraum-button.service
     echo "CPS/CEC service enabled and started. No reboot was requested."
     exit 0
 fi
+setup_status /etc/reinraum/button.toml "$default_red"
 echo "Button service installed, but not started. Existing desktop and login are unchanged."
 echo "Verify CPS wiring, then enable [buttons] and [led] in /etc/reinraum/button.toml."
 echo "Start with: sudo systemctl enable --now reinraum-button.service"
